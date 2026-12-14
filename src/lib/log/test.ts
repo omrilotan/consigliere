@@ -1,5 +1,5 @@
 import { describe, test, before, beforeEach, after } from "node:test";
-import { deepEqual } from "node:assert/strict";
+import { deepEqual, equal } from "node:assert/strict";
 import { log } from "./index.ts";
 import type { LogContext } from "./index.ts";
 import { NORMALISE, NORMALISE_VALUES, RAW } from "../parsers/index.ts";
@@ -113,6 +113,73 @@ describe("logger", () => {
     deepEqual(JSON.parse(lastLog()), {
       level: "info",
       message: "[object Object], [object Object]",
+    });
+  });
+  test("Keeps enrichment when the error does not define the field", () => {
+    log.call(context(), new Error("boom"), { details: "ctx", code: "E1" });
+    const record = JSON.parse(lastLog());
+    equal(record.details, "ctx");
+    equal(record.code, "E1");
+  });
+  test("Error record holds no undefined fields", () => {
+    log.call(context({ parser: RAW }), new Error("boom"));
+    deepEqual(Object.keys(lastLog()).sort(), [
+      "level",
+      "message",
+      "name",
+      "stack",
+    ]);
+  });
+  test("Uses a primitive toJSON result as the message", () => {
+    log.call(context(), new Date(0));
+    deepEqual(JSON.parse(lastLog()), {
+      level: "info",
+      message: "1970-01-01T00:00:00.000Z",
+    });
+  });
+  test("Marks circular references and keeps the rest of the record", () => {
+    const circular: Record<string, any> = { name: "loop" };
+    circular.self = circular;
+    log.call(context(), "Hello", { circular });
+    deepEqual(JSON.parse(lastLog()), {
+      level: "info",
+      message: "Hello",
+      circular: { name: "loop", self: "[Circular]" },
+    });
+  });
+  test("Does not mark repeated references as circular", () => {
+    const shared = { key: "Value" };
+    log.call(context(), "Hello", { first: shared, second: shared });
+    deepEqual(JSON.parse(lastLog()), {
+      level: "info",
+      message: "Hello",
+      first: { key: "Value" },
+      second: { key: "Value" },
+    });
+  });
+  test("Logs BigInt values as strings", () => {
+    log.call(context(), "Hello", { big: 10n });
+    deepEqual(JSON.parse(lastLog()), {
+      level: "info",
+      message: "Hello",
+      big: "10",
+    });
+  });
+  test("Logs objects without a prototype", () => {
+    const subject = Object.assign(Object.create(null), { key: "Value" });
+    log.call(context(), subject);
+    deepEqual(JSON.parse(lastLog()), {
+      level: "info",
+      key: "Value",
+    });
+  });
+  test("Expands errors nested in the record", () => {
+    const error = new TypeError("inner");
+    log.call(context(), "Hello", { error });
+    deepEqual(JSON.parse(lastLog()).error, {
+      message: "inner",
+      name: "TypeError",
+      stack: error.stack,
     });
   });
   test("serves the raw record", () => {

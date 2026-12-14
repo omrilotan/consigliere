@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2.2.0
+
+- Fix lost fields in error, circular and BigInt records
+- Runtime `device` and `levels` setters take effect. Type fixes
+
 ## 2.1.0
 
 - Support Levels as **readonly** list

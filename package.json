@@ -1,6 +1,6 @@
 {
   "name": "consigliere",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "🍝 A simple to use JSON logger",
   "keywords": [
     "logger",
@@ -24,8 +24,14 @@
   "browser": "./dist/index.js",
   "exports": {
     ".": {
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs",
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
       "default": "./dist/index.js"
     }
   },
@@ -39,12 +45,13 @@
     "format": "prettier --write .",
     "prepublishOnly": "npm run build",
     "pretest": "npm run build",
-    "test": "node --test src/**/test.ts && node --test test.ts"
+    "test": "node --test src/**/test.ts && node --test test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^25.6.0",
-    "prettier": "^3.1.0",
-    "tsup": "^8.0.1",
-    "typescript": "^6.0.2"
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.3",
+    "tsup": "^9.0.0",
+    "typescript": "^6.0.3"
   }
 }

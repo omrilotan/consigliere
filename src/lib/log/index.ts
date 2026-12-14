@@ -1,12 +1,28 @@
-import { ERROR_FIELDS } from "../errorFields/index.ts";
+import { errorRecord } from "../errorFields/index.ts";
 import { stringify } from "../stringify/index.ts";
-import { isPrimitive } from "../isPrimitive/index.ts";
+import { isPlainObject, isPrimitive } from "../isPrimitive/index.ts";
 import { NORMALISE, RAW } from "../parsers/index.ts";
 
-export interface LogContext<Levels extends string[] = string[]> {
+/** The "this" reference of parser and device functions */
+export interface RecordContext<
+  Levels extends readonly string[] = readonly string[],
+> {
   level: Levels[number];
-  device: (this: LogContext, message?: any, ...optionalParams: any[]) => void;
-  parser: ((input: any) => string) | false;
+}
+
+export type Parser = (this: RecordContext, input: Record<string, any>) => any;
+
+export type Device = (
+  this: RecordContext,
+  message?: any,
+  ...optionalParams: any[]
+) => any;
+
+export interface LogContext<
+  Levels extends readonly string[] = readonly string[],
+> extends RecordContext<Levels> {
+  device: Device;
+  parser: Parser | false;
   fields: Record<string, any>;
   dynamicFields: () => Record<string, any>;
 }
@@ -15,29 +31,9 @@ export interface LogContext<Levels extends string[] = string[]> {
  * Log to the configured device, using parser, with enrichment. Filter according to level.
  */
 export function log(this: LogContext, subject: any, enrichment = {}): any {
-  const record: Record<string, any> = {};
-  const context = {
+  const context: RecordContext = {
     level: this.level,
   };
-
-  if (isPrimitive(subject)) {
-    Object.assign(record, { message: subject });
-  } else if (typeof subject?.toJSON === "function") {
-    Object.assign(record, subject.toJSON());
-  } else if (subject instanceof Error) {
-    Object.assign(
-      record,
-      { ...subject },
-      ...ERROR_FIELDS.map((field) => ({ [field]: (subject as any)[field] })),
-    );
-    record.cause = getCause(subject);
-  } else if (Array.isArray(subject)) {
-    Object.assign(record, { message: subject.join(", ") });
-  } else if (subject?.toString() === "[object Object]") {
-    Object.assign(record, subject);
-  } else {
-    Object.assign(record, { message: stringify(subject) });
-  }
 
   const parser = getParser(this);
 
@@ -45,17 +41,43 @@ export function log(this: LogContext, subject: any, enrichment = {}): any {
     ...this.fields,
     ...this.dynamicFields?.(),
     ...enrichment,
-    ...record,
+    ...toRecord(subject),
     level: this.level,
   });
 
-  return this.device.call(context as LogContext, output);
+  return this.device.call(context, output);
+}
+
+/**
+ * Turn the log subject to record fields
+ */
+function toRecord(subject: any): Record<string, any> {
+  if (!isPrimitive(subject) && typeof subject.toJSON === "function") {
+    return fromValue(subject.toJSON());
+  }
+  return fromValue(subject);
+}
+
+function fromValue(value: any): Record<string, any> {
+  if (isPrimitive(value)) {
+    return { message: value };
+  }
+  if (value instanceof Error) {
+    return errorRecord(value);
+  }
+  if (Array.isArray(value)) {
+    return { message: value.join(", ") };
+  }
+  if (isPlainObject(value)) {
+    return { ...value };
+  }
+  return { message: stringify(value) };
 }
 
 /**
  * Use the appropriate parser for the logger
  */
-function getParser({ parser }: LogContext): (input: any) => string | false {
+function getParser({ parser }: LogContext): Parser {
   if (parser === false) {
     return RAW;
   }
@@ -64,22 +86,4 @@ function getParser({ parser }: LogContext): (input: any) => string | false {
   }
 
   return NORMALISE;
-}
-
-/**
- * Get a string representation of cause property of an error
- */
-function getCause(error: Error): string | undefined {
-  if (!("cause" in error)) {
-    return undefined;
-  }
-  const { cause } = error;
-  if (cause instanceof Error) {
-    if (cause === error) {
-      return "[Circular]";
-    } else {
-      return cause.message;
-    }
-  }
-  return typeof cause === "undefined" ? cause : String(cause);
 }

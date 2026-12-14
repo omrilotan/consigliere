@@ -1,5 +1,6 @@
 import { log } from "../log/index.ts";
-import type { LogContext } from "../log/index.ts";
+import type { Device, Parser } from "../log/index.ts";
+import { isPlainObject } from "../isPrimitive/index.ts";
 import { NORMALISE } from "../parsers/index.ts";
 import { LEVELS } from "../levels/index.ts";
 import type { DefaultLevels } from "../levels/index.ts";
@@ -9,46 +10,50 @@ type LoggerLevelMethod = (
   enrichment?: Record<string, any>,
 ) => any;
 
-type LoggerPublicShape<Levels extends string[] | readonly string[]> = {
+type LoggerPublicShape<Levels extends readonly string[]> = {
   [K in Levels[number]]: LoggerLevelMethod;
 } & {
   toString: () => string;
   level: Levels[number];
   levels: Levels;
-  device: (this: LogContext, message?: any, ...optionalParams: any[]) => void;
+  device: Device;
 };
 
-type LoggerOptions<Levels extends string[] | readonly string[]> = {
+type LoggerOptions<Levels extends readonly string[]> = {
   levels?: Levels;
   level?: Levels[number];
-  device?: (this: LogContext, message?: any, ...optionalParams: any[]) => void;
-  parser?: false | ((input: any) => string);
+  device?: Device;
+  parser?: false | Parser;
   fields?: Record<string, any>;
   dynamicFields?: () => Record<string, any>;
 };
 
 type LoggerConstructor = {
-  new <Levels extends string[] | readonly string[] = DefaultLevels[]>(
+  new <Levels extends readonly string[] = DefaultLevels[]>(
     options?: LoggerOptions<Levels>,
   ): LoggerPublicShape<Levels>;
 };
 
-export type Logger<Levels extends string[] = DefaultLevels[]> =
+export type Logger<Levels extends readonly string[] = DefaultLevels[]> =
   LoggerPublicShape<Levels>;
+
+/** Properties the runtime reads to probe an object. They are not log levels */
+const PROBES: readonly string[] = Object.freeze(["then", "toJSON"]);
 
 /**
  * Logger implementation. Can be used to create multiple loggers with different settings.
  */
-const LoggerClass = class Logger<Levels extends string[] = DefaultLevels[]> {
+const LoggerClass = class Logger<
+  Levels extends readonly string[] = DefaultLevels[],
+> {
   #levels!: Levels;
   #minimal: number = 0;
-  #device: (this: LogContext, message?: any, ...optionalParams: any[]) => void =
-    console.log;
-  #parser: false | ((input: any) => string) = NORMALISE;
+  #device: Device = console.log;
+  #parser: false | Parser = NORMALISE;
   #fields!: Record<string, any>;
   #dynamicFields!: () => Record<string, any>;
   constructor({
-    levels = LEVELS as Levels,
+    levels = LEVELS as readonly string[] as Levels,
     level = levels.at(0),
     device = console.log,
     parser = NORMALISE,
@@ -69,33 +74,43 @@ const LoggerClass = class Logger<Levels extends string[] = DefaultLevels[]> {
         }
         switch (prop) {
           case "toString":
-            return () => `Logger(${levels[logger.#minimal]})`;
+            return () => `Logger(${logger.#levels[logger.#minimal]})`;
           case "level":
             return logger.#levels[logger.#minimal];
           case "levels":
             return logger.#levels;
           case "device":
             return logger.#device;
-          default:
-            if (!levels.includes(prop)) {
-              throw new RangeError(
-                `Logger level must be one of [${levels.join(
-                  ",",
-                )}]. Instead got [${prop}].`,
-              );
-            }
-
-            // If the level is below the minimal level, return a no-op function
-            if (levels.indexOf(prop) < logger.#minimal)
-              return () => Promise.resolve(undefined);
-            return log.bind({
-              level: prop,
-              device,
-              parser: logger.#parser,
-              fields: logger.#fields,
-              dynamicFields: logger.#dynamicFields,
-            } as LogContext);
         }
+
+        const index = logger.#levels.indexOf(prop);
+        if (index !== -1) {
+          // If the level is below the minimal level, return a no-op function
+          if (index < logger.#minimal) return () => Promise.resolve(undefined);
+          return log.bind({
+            level: prop,
+            device: logger.#device,
+            parser: logger.#parser,
+            fields: logger.#fields,
+            dynamicFields: logger.#dynamicFields,
+          });
+        }
+
+        // Members every object has (valueOf, constructor, hasOwnProperty...)
+        if (prop in Object.prototype) {
+          return Reflect.get(logger, prop);
+        }
+
+        // Probes by the runtime: promise resolution and JSON serialisation
+        if (PROBES.includes(prop)) {
+          return undefined;
+        }
+
+        throw new RangeError(
+          `Logger level must be one of [${logger.#levels.join(
+            ",",
+          )}]. Instead got [${prop}].`,
+        );
       },
       set(logger: any, prop: string | symbol, value): boolean {
         if (Object.isFrozen(logger)) {
@@ -134,7 +149,7 @@ const LoggerClass = class Logger<Levels extends string[] = DefaultLevels[]> {
     this.#minimal = index;
   }
 
-  #setLevels(levels: Levels | readonly string[]): void {
+  #setLevels(levels: Levels): void {
     if (!Array.isArray(levels)) {
       throw new TypeError(
         `levels must be an array, instead got ${typeof levels} (${levels})`,
@@ -149,10 +164,13 @@ const LoggerClass = class Logger<Levels extends string[] = DefaultLevels[]> {
       );
     }
 
+    // Keep the current level when the new levels have it
+    const current = this.#levels?.[this.#minimal];
     this.#levels = levels;
+    this.#minimal = Math.max(0, levels.indexOf(current));
   }
 
-  #setParser(parser: false | ((input: any) => string)): void {
+  #setParser(parser: false | Parser): void {
     if (parser !== false && typeof parser !== "function") {
       throw new TypeError(
         `parser must be a function or the boolean "false", instead got ${typeof parser} (${parser})`,
@@ -161,9 +179,7 @@ const LoggerClass = class Logger<Levels extends string[] = DefaultLevels[]> {
     this.#parser = parser;
   }
 
-  #setDevice(
-    device: (this: LogContext, message?: any, ...optionalParams: any[]) => void,
-  ): void {
+  #setDevice(device: Device): void {
     if (typeof device !== "function") {
       throw new TypeError(
         `device must be a function, instead got ${typeof device} (${device})`,
@@ -172,8 +188,8 @@ const LoggerClass = class Logger<Levels extends string[] = DefaultLevels[]> {
     this.#device = device;
   }
 
-  #setFields(fields: object): void {
-    if (fields.toString() !== "[object Object]") {
+  #setFields(fields: Record<string, any>): void {
+    if (!isPlainObject(fields)) {
       throw new TypeError(
         `fields must be an object, instead got ${typeof fields} (${fields})`,
       );

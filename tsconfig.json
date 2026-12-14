@@ -6,8 +6,7 @@
     "lib": ["esnext"],
     "types": ["@types/node"],
     "moduleResolution": "nodenext",
-    "allowImportingTsExtensions": true,
-    "ignoreDeprecations": "6.0"
+    "allowImportingTsExtensions": true
   },
   "include": ["**/*"],
   "exclude": ["node_modules", "dist"]

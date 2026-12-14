@@ -10,8 +10,8 @@ describe("build", () => {
   before(async () => {
     const mdl = await import("./package.json", { with: { type: "json" } });
     const files = mdl.default.exports["."];
-    esmInterface = await import(files.import);
-    cjsInterface = require(files.require);
+    esmInterface = await import(files.import.default);
+    cjsInterface = require(files.require.default);
   });
 
   test("ESM and CJS expose the same API", () => {

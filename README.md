@@ -1,91 +1,98 @@
-# consigliere
+# consigliere [![](https://img.shields.io/npm/v/consigliere.svg)](https://www.npmjs.com/package/consigliere)
 
-🍝 A simple-to-use JSON logger
-
-> ### • Quick to start • Intuitive interface • Rich with customisation.
-
-## Quick use logger
-
-Zero configuration logger out-of-the box use
+🍝 A simple-to-use JSON logger. Quick to start, intuitive interface, rich with customisation.
 
 ```js
 import { logger } from "consigliere";
 
 logger.debug("Something just happened", { detail: "Something" });
-// {"message":"Something just happened","detail":"Something","level":"debug"}
+// {"detail":"Something","message":"Something just happened","level":"debug"}
 
 logger.error(new Error("Something must have gone horribly wrong"));
 // {"message":"Something must have gone horribly wrong","stack":"Error: Something must have gone horribly wrong\n    at…","name":"Error","level":"error"}
 ```
 
-| ![](https://user-images.githubusercontent.com/516342/134087468-7c45d5c6-dd07-4428-b6b2-76133817fdd4.gif) |
-| -------------------------------------------------------------------------------------------------------- |
+![](https://user-images.githubusercontent.com/516342/134087468-7c45d5c6-dd07-4428-b6b2-76133817fdd4.gif)
 
-## Create new Logger instances
+Each level is a method. It accepts a subject and optional enrichment fields: `logger.info(subject, enrichment)`.
 
-```js
-import { Logger } from "consigliere";
+| Subject       | Record                                                                |
+| ------------- | --------------------------------------------------------------------- |
+| String        | `message`                                                             |
+| Object        | Its fields                                                            |
+| Error         | `message`, `name`, `stack`, `cause` and any other field the error has |
+| Array         | `message`, items joined with a comma                                  |
+| Anything else | `message`, the JSON representation                                    |
 
-const logger = new Logger();
-```
+## Options
 
-## Change minimal log level
+`logger` is ready to use. Create your own with `new Logger(options)`. All options are optional.
 
-Silence anything below a certain log level
+| Option          | Type                | Default                                                          | Purpose                               |
+| --------------- | ------------------- | ---------------------------------------------------------------- | ------------------------------------- |
+| `levels`        | `string[]`          | `trace`, `debug`, `verbose`, `info`, `warn`, `error`, `critical` | Ordered list of levels, lowest first  |
+| `level`         | `string`            | First level                                                      | Minimal level to log                  |
+| `device`        | `function`          | `console.log`                                                    | Where the record goes                 |
+| `parser`        | `function`, `false` | `NORMALISE`                                                      | What the device receives              |
+| `fields`        | `object`            | `{}`                                                             | Constant fields, added to each record |
+| `dynamicFields` | `function`          | `() => ({})`                                                     | Fields computed for each record       |
+
+`level`, `levels` and `device` can also be set on an existing logger. Use `Object.freeze(logger)` to prevent that.
+
+## Levels
+
+Anything below the minimal level is silent.
 
 ```js
 import { Logger } from "consigliere";
 
 const logger = new Logger({ level: "warn" });
-logger.info("I have a message to relay"); // nothing happens
 
-logger.warn("Something worrying happened"); // logs record
+logger.info("I have a message to relay"); // Nothing happens
+logger.warn("Something worrying happened"); // Logs record
+
+logger.level = "info";
+logger.info("I have a message to relay"); // Logs record
 ```
 
-## Use your own set of log levels with a strong typescript signature
-
-```js
-import { Logger } from "consigliere";
-
-const levels = ["low", "medium", "high"] as const;
-const logger = new Logger<typeof levels>({
-  levels,
-  level: "medium",
-});
-logger.low("I have something to show you"); // Does not log record
-logger.medium("I have a message to relay"); // Logs record
-logger.high("Something worrying happened"); // Logs record
-logger.error("Something must have gone horribly wrong"); // Typescript error - "error" is not a valid log level
-```
-
-## Define alternative logging devices
+Use your own levels. TypeScript knows which methods the logger has.
 
 ```ts
-import { Logger } from "consigliere";
+const levels = ["low", "medium", "high"] as const;
+const logger = new Logger({ levels, level: "medium" });
 
+logger.low("I have something to show you"); // Nothing happens
+logger.high("Something worrying happened"); // Logs record
+logger.error("Something must have gone horribly wrong"); // TypeScript error: "error" is not one of the levels
+```
+
+## Device
+
+The device receives the parsed record. The level method returns what the device returns, so the result of an asynchronous device can be awaited.
+
+```ts
 const logger = new Logger({
   device: (json: string): boolean => navigator.sendBeacon("/log", json),
 });
 ```
 
-## Customise output with "parser"
+## Parser
+
+The parser decides what the device receives. For `logger.info("Hello", { count: 1, tags: ["a"] })`:
+
+| Parser             | Device receives                                                |
+| ------------------ | -------------------------------------------------------------- |
+| `NORMALISE`        | `'{"count":1,"tags":["a"],"message":"Hello","level":"info"}'`  |
+| `RAW` or `false`   | `{ count: 1, tags: ["a"], message: "Hello", level: "info" }`   |
+| `NORMALISE_VALUES` | `{ count: 1, tags: '["a"]', message: "Hello", level: "info" }` |
+
+Or parse the record yourself. The level is available through `this`, for the parser and for the device.
 
 ```js
-import { Logger, NORMALISE_VALUES, NORMALISE, RAW } from "consigliere";
+import { Logger } from "consigliere";
 
-// JSON string
-const logger = new Logger();
-const logger = new Logger({ parser: NORMALISE });
-
-// Output the raw object
-const logger = new Logger({ parser: false });
-const logger = new Logger({ parser: RAW });
-
-// Stringify values of the record object
-const logger = new Logger({ parser: NORMALISE_VALUES });
-
-// Parse the record yourself
 const logger = new Logger({
+  fields: { application: "my-app" },
   parser: function ({ application, ...record }) {
     return JSON.stringify({
       application,
@@ -94,9 +101,12 @@ const logger = new Logger({
     });
   },
 });
+
+logger.warn("Hello");
+// {"application":"my-app","level":"warn","records":[{"message":"Hello","level":"warn"}]}
 ```
 
-## Add constant fields to each record of the logger
+## Fields
 
 ```js
 const logger = new Logger({
@@ -104,16 +114,10 @@ const logger = new Logger({
     application: "my-app",
     version: "0.0.1",
   },
+  dynamicFields: () => ({
+    uptime: performance.now(),
+  }),
 });
 ```
 
-## Add dynamic fields to each record of the logger
-
-```js
-const start = Date.now();
-const logger = new Logger({
-  dynamicFields: {
-    duration: () => Date.now() - start,
-  },
-});
-```
+When the same field comes from more than one place, the more specific one wins: subject, then enrichment, then `dynamicFields`, then `fields`.
